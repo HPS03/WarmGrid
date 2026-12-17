@@ -1,2 +1,60 @@
 # WarmGrid
-An intelligent winter relief coordination platform with priority-based resource allocation, dynamic replanning and concurrency-safe volunteer assignments. Built with Java, Spring Boot, React and AWS for Winter Hacks 2026.
+
+**Team PrimeStack · Winter Hacks 2026**
+
+A coordinator has 120 blankets for six shelters requesting 180. WarmGrid shows which requests can be met, lets volunteers take deliveries and recalculates the remaining plan when conditions change. All names, locations and needs are simulated for a Gwalior demo.
+
+## Run locally
+
+With Docker Desktop running, open PowerShell at the repository root.
+
+```powershell
+docker build -t warmgrid .
+docker run --rm -p 127.0.0.1:8080:8080 warmgrid
+```
+
+Open http://127.0.0.1:8080. The image serves React and Spring Boot together on Amazon Corretto 21.
+
+### Development without Docker
+
+Install Amazon Corretto JDK 21, Maven 3.9 and Node.js 22 or 24. Run the following in the first terminal at the repository root.
+
+```powershell
+java -version
+mvn test
+mvn spring-boot:run
+```
+
+In a second terminal at the same root, run these commands.
+
+```powershell
+cd frontend
+npm ci
+npm run dev
+```
+
+Visit http://127.0.0.1:5173. Vite forwards /api requests to port 8080. Run `npm run build` in frontend to check the production bundle.
+
+## Try the scenario
+
+1. Reset the demo. The two critical shelters get 42 and 38 blankets. Hazira House and City Gate each get 20.
+2. Assign Hazira House to Dev. Select Thatipur Hall, raise its priority to Critical and recalculate.
+3. Hazira keeps its 20. Thatipur gets the remaining 20, leaving City Gate with zero. The previous amounts appear alongside changed rows.
+4. Change total stock to 150. Thatipur now receives 22 and City Gate receives 26. Mark Dev's delivery complete.
+5. For a race test, open two tabs with the same version and assign the same available load twice. The second tab refreshes after a conflict.
+
+## How it works
+
+- Java 21 and Spring Boot serve GET and POST /api/plan. Commands include the last seen version. A synchronized update rejects stale versions with HTTP 409. Click Refresh to see another operator's changes.
+- Reserve committed loads first. Serve critical, high and standard requests in order. Within a tier, give one blanket per shelter per round in list order until demand or stock runs out. Lower tiers may receive nothing. This is a transparent heuristic.
+- Each shelter gets one dispatch per demo round. Assigned and delivered amounts stay frozen, even for partially filled requests. Stock includes all donations for the round, including dispatched items. Volunteers can accept another load once they mark delivery complete.
+- React, Vite, Lucide icons and Leaflet power the UI. Map tiles and data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). Tiles require internet. Numbered markers and the list work without them.
+- AWS integration uses [Amazon Corretto](https://aws.amazon.com/corretto/) as the Java runtime. For the video, show the actual java -version output and run the planner on that runtime.
+
+## Demo limits
+
+One server process, in-memory data, no authentication. Restarting resets the sample. Keep this on localhost and use fictional data only. DynamoDB persistence, authentication and cloud deployment are outside this version.
+
+## Credits
+
+Built with assistance from OpenAI ChatGPT / Codex for design, implementation, testing and documentation. Dependencies are listed in pom.xml and frontend/package-lock.json. Their respective licences apply.

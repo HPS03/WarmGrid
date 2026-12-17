@@ -1,0 +1,33 @@
+package grid;
+
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
+import static org.springframework.http.HttpStatus.*;
+
+@SpringBootApplication
+@RestController
+class WarmGrid {
+    public static void main(String[] args) {
+        SpringApplication.run(WarmGrid.class, args);
+    }
+
+    private final Planner planner = new Planner();
+
+    @GetMapping("/api/plan")
+    Planner.Plan plan() {
+        return planner.read();
+    }
+
+    @PostMapping("/api/plan")
+    Planner.Plan change(@RequestBody Planner.Command command) {
+        try {
+            return planner.apply(command);
+        } catch (IllegalStateException e) {
+            throw new ResponseStatusException(CONFLICT, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            throw new ResponseStatusException(BAD_REQUEST, e.getMessage());
+        }
+    }
+}
