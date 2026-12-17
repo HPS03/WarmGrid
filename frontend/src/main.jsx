@@ -1,6 +1,23 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Flame, RotateCcw, Package, MapPin, Truck, HeartHandshake, SlidersHorizontal, ArrowRight, X } from 'lucide-react'
+import {
+  Flame,
+  LayoutDashboard,
+  Building2,
+  Users,
+  History,
+  Plus,
+  ClipboardList,
+  ChevronRight,
+  RotateCcw,
+  Package,
+  MapPin,
+  Truck,
+  HeartHandshake,
+  SlidersHorizontal,
+  ArrowRight,
+  X,
+} from 'lucide-react'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import './style.css'
@@ -8,142 +25,615 @@ import './style.css'
 const tiers = ['', 'Standard', 'High', 'Critical']
 const colors = ['', '#258473', '#b4670d', '#c23f2a']
 
-function ReliefMap({rows, select}) {
+function ReliefMap({ rows, select }) {
   const element = useRef()
   useEffect(() => {
-    const map = L.map(element.current, {scrollWheelZoom:false, zoomSnap:0.25})
-    const tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-    }).addTo(map)
-    const status = L.control({position:'topright'})
+    const map = L.map(element.current, {
+      scrollWheelZoom: false,
+      zoomAnimation: false,
+      trackResize: false,
+      zoomSnap: 0.25,
+    })
+    const tiles = L.tileLayer(
+      'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+      {
+        attribution:
+          '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+      },
+    ).addTo(map)
+    const status = L.control({ position: 'topright' })
     status.onAdd = () => {
       const label = L.DomUtil.create('div', 'fallback')
       label.textContent = 'Map unavailable · shelter positions only'
       return label
     }
-    tiles.once('tileerror', () => status.addTo(map))
-    const points = rows.map(({site}) => [site.lat, site.lng])
-    const fit = () => map.invalidateSize().fitBounds(points, {padding:[45,45]})
+    let disposed = false
+    tiles.once('tileerror', () => {
+      if (!disposed) status.addTo(map)
+    })
+    const points = rows.map(({ site }) => [site.lat, site.lng])
+    const fit = () =>
+      !disposed &&
+      map
+        .invalidateSize({ pan: false })
+        .fitBounds(points, { animate: false, padding: [45, 45] })
     const observer = new ResizeObserver(fit)
     observer.observe(element.current)
     fit()
-    rows.forEach(({site,quantity}, i) => {
-      const icon = L.divIcon({className:'', iconSize:[36,36],
-        html:'<span class="pin" style="background:'+colors[site.priority]+'">'+(i+1)+'</span>'})
-      L.marker(points[i], {icon,title:site.name}).addTo(map)
-        .bindTooltip(site.name+' · '+quantity+'/'+site.need)
+    rows.forEach(({ site, quantity }, i) => {
+      const icon = L.divIcon({
+        className: '',
+        iconSize: [36, 36],
+        html:
+          '<span class="pin" style="background:' +
+          colors[site.priority] +
+          '">' +
+          (i + 1) +
+          '</span>',
+      })
+      const tip = document.createElement('span')
+      tip.textContent = site.name + ' · ' + quantity + '/' + site.need
+      L.marker(points[i], { icon, title: site.name })
+        .addTo(map)
+        .bindTooltip(tip)
         .on('click', () => select(i))
     })
-    return () => {observer.disconnect(); map.remove()}
+    return () => {
+      disposed = true
+      observer.disconnect()
+      map.remove()
+    }
   }, [rows])
   return <div ref={element} className="map" aria-label="Shelters in Gwalior" />
 }
 
+const pages = [
+  ['Dashboard', LayoutDashboard],
+  ['Shelters', Building2],
+  ['Inventory', Package],
+  ['Volunteers', Users],
+  ['Distribution plan', ClipboardList],
+  ['Activity', History],
+]
+const titles = {
+  stock: 'Edit stock',
+  donate: 'Record donation',
+  addVolunteer: 'Add volunteer',
+  addSite: 'Add shelter',
+  reset: 'Reset demo?',
+}
+const day = new Intl.DateTimeFormat('en-IN', {
+  day: 'numeric',
+  month: 'short',
+  hour: 'numeric',
+  minute: '2-digit',
+  timeZone: 'Asia/Kolkata',
+})
+
+function Timeline({ items }) {
+  return (
+    <article>
+      <h2>
+        Recent activity <small>IST</small>
+      </h2>
+      {!items.length && (
+        <p>Changes will appear here as you coordinate relief.</p>
+      )}
+      {items.map((event) => (
+        <div className="entry" key={event.version}>
+          <small>V{event.version}</small>
+          <span>{event.detail}</span>
+          <time>{day.format(new Date(event.time))}</time>
+        </div>
+      ))}
+    </article>
+  )
+}
+
+function Comparison({ rows }) {
+  const max = Math.max(1, ...rows.flatMap((r) => [r.previous, r.quantity]))
+  return (
+    <article>
+      <h2>Allocation changes</h2>
+      <p>Before and after the latest stock or shelter update · blankets</p>
+      {rows.map(({ site, previous, quantity }) => (
+        <div className="change" key={site.name}>
+          <b>{site.name}</b>
+          <div>
+            <div
+              className="bar"
+              style={{ width: (100 * previous) / max + '%' }}
+            />
+            <div
+              className="bar now"
+              style={{ width: (100 * quantity) / max + '%' }}
+            />
+          </div>
+          <span>
+            {previous} → <b>{quantity}</b>
+          </span>
+        </div>
+      ))}
+      <div className="legend">
+        <span>
+          <i style={{ background: '#c5d3d1' }} />
+          Before
+        </span>
+        <span>
+          <i style={{ background: '#147563' }} />
+          Current
+        </span>
+      </div>
+    </article>
+  )
+}
+
 function App() {
-  const [plan,setPlan] = useState(null)
-  const [dialog,open] = useState(null)
-  const [error,warn] = useState('')
-  const [busy,setBusy] = useState(false)
+  const [plan, setPlan] = useState(null)
+  const [dialog, open] = useState(null)
+  const [error, warn] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [page, go] = useState(0)
+  const [search, filter] = useState('')
   const modal = useRef()
-  useEffect(() => { request() }, [])
-  useEffect(() => { if(dialog !== null) modal.current?.showModal() },[dialog])
+  useEffect(() => {
+    request()
+  }, [])
+  useEffect(() => {
+    if (dialog !== null) modal.current?.showModal()
+  }, [dialog])
 
   async function request(command) {
+    if (busy) return
     setBusy(true)
     warn('')
     try {
-      const result = await fetch('/api/plan',command ? {
-        method:'POST', headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({...command,version:plan.version})
-      } : {})
-      if(result.status === 409) {
+      const result = await fetch(
+        '/api/plan',
+        command
+          ? {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ ...command, version: plan.version }),
+            }
+          : {},
+      )
+      if (result.status === 409) {
         setPlan(await (await fetch('/api/plan')).json())
-        warn('The plan changed. Check the latest assignments and try again.')
-      } else if(result.ok) setPlan(await result.json())
-      else warn('Update rejected. Check stock and committed deliveries.')
-    } catch { warn('Cannot reach the planner. Check the Java server and refresh.') }
-    finally { open(null); setBusy(false) }
+        warn(
+          'Another update was saved. Review the refreshed plan and try again.',
+        )
+      } else if (result.ok) {
+        setPlan(await result.json())
+        if (command?.action === 'reset') go(0)
+        if (command?.action === 'addSite') filter('')
+      } else if (result.status === 400)
+        warn(
+          'Check the values. Names must be unique and stock must cover all dispatches.',
+        )
+      else warn('Unable to save. Check the server and storage, then refresh.')
+    } catch {
+      warn('Cannot reach the planner. Check the Java server and refresh.')
+    } finally {
+      open(null)
+      setBusy(false)
+    }
   }
 
-  if(!plan) return <main>{error || 'Loading relief plan…'}</main>
-  const {rows,stock,volunteers} = plan
-  const total = fn => rows.reduce((n,row)=>n+fn(row),0)
-  const need = total(r=>r.site.need)
-  const assigned = total(r=>r.quantity)
-  const reserved = total(r=>r.volunteer?r.quantity:0)
-  const free = volunteers.filter(v=>!rows.some(r=>r.volunteer===v && !r.delivered))
+  if (!plan)
+    return (
+      <main>
+        {error || 'Loading relief plan…'}
+        {error && <button onClick={() => request()}>Retry</button>}
+      </main>
+    )
+  const { rows, stock, volunteers, offDuty, history } = plan
+  const total = (fn) => rows.reduce((n, row) => n + fn(row), 0)
+  const need = total((r) => r.site.need)
+  const assigned = total((r) => r.quantity)
+  const reserved = total((r) => (r.volunteer ? r.quantity : 0))
+  const delivered = total((r) => (r.delivered ? r.quantity : 0))
+  const active = (v) => rows.find((r) => r.volunteer === v && !r.delivered)
+  const free = volunteers.filter((v) => !active(v) && !offDuty.includes(v))
   const current = rows[dialog]
   const metrics = [
-    [Package,'Total stock',stock,(stock-assigned)+' unallocated'],
-    [HeartHandshake,'Blankets allocated',assigned,need ? Math.round(100*assigned/need)+'% of demand' : 'No requests'],
-    [MapPin,'Unmet demand',need-assigned,rows.filter(r=>r.quantity<r.site.need).length+' shelters short'],
-    [Truck,'In transit',reserved-total(r=>r.delivered?r.quantity:0),total(r=>r.delivered?r.quantity:0)+' delivered']
+    [Package, 'Total stock', stock, stock - assigned + ' unallocated'],
+    [
+      HeartHandshake,
+      'Allocated',
+      assigned,
+      need
+        ? Math.round((100 * assigned) / need) + '% of demand'
+        : 'No requests',
+    ],
+    [
+      MapPin,
+      'Unmet demand',
+      need - assigned,
+      rows.filter((r) => r.quantity < r.site.need).length + ' shelters short',
+    ],
+    [Truck, 'In transit', reserved - delivered, delivered + ' delivered'],
   ]
-
+  const action = ['donate', 'addSite', 'donate', 'addVolunteer', 'stock', null][
+    page
+  ]
+  const visible = rows
+    .map((r, id) => ({ ...r, id }))
+    .filter(
+      (r) =>
+        page !== 1 || r.site.name.toLowerCase().includes(search.toLowerCase()),
+    )
   function submit(e) {
     e.preventDefault()
-    const values = new FormData(e.currentTarget)
-    request({action:current?'edit':dialog, id:current?dialog:null,
-      amount:Number(values.get('amount')), priority:Number(values.get('priority'))})
+    const data = Object.fromEntries(new FormData(e.currentTarget))
+    for (const key of ['amount', 'priority', 'lat', 'lng'])
+      if (key in data) data[key] = Number(data[key])
+    request({
+      action: current ? 'edit' : dialog,
+      id: current ? dialog : null,
+      ...data,
+    })
   }
+  const table = (
+    <article className="list">
+      <h2>
+        {page === 1 ? 'Shelter directory' : 'Distribution plan'}{' '}
+        <small>{visible.length} shelters</small>
+      </h2>
+      {page === 1 && (
+        <input
+          type="search"
+          placeholder="Search shelters"
+          aria-label="Search shelters"
+          value={search}
+          onChange={(e) => filter(e.target.value)}
+        />
+      )}
+      <div className="row labels">
+        <span>Shelter</span>
+        <span>Plan / need</span>
+        <span>Dispatch</span>
+      </div>
+      {!visible.length && <p>No shelters match this search.</p>}
+      {visible.map(({ site, quantity, volunteer, delivered, previous, id }) => (
+        <div className="row" key={site.name}>
+          <button className="site" onClick={() => open(id)}>
+            <em>{id + 1}</em>
+            <div>
+              {site.name}
+              <small style={{ color: colors[site.priority] }}>
+                {tiers[site.priority]}
+              </small>
+            </div>
+          </button>
+          <div>
+            <b>{quantity}</b> / {site.need}
+            {quantity !== previous && <small>Was {previous}</small>}
+          </div>
+          {volunteer ? (
+            <div>
+              {volunteer}
+              {delivered ? (
+                <small>Delivered</small>
+              ) : (
+                <button
+                  disabled={busy}
+                  onClick={() => request({ action: 'deliver', id, volunteer })}
+                >
+                  Mark delivered
+                </button>
+              )}
+            </div>
+          ) : quantity ? (
+            <select
+              disabled={busy || !free.length}
+              aria-label={'Assign ' + site.name}
+              value=""
+              onChange={(e) =>
+                request({ action: 'claim', id, volunteer: e.target.value })
+              }
+            >
+              <option disabled value="">
+                {free.length ? 'Assign' : 'All busy'}
+              </option>
+              {free.map((v) => (
+                <option key={v}>{v}</option>
+              ))}
+            </select>
+          ) : (
+            'Waiting'
+          )}
+        </div>
+      ))}
+    </article>
+  )
 
-  return <>
-    <header><nav><b><Flame fill="#ff8458" color="#ff8458"/>WarmGrid</b>
-      <span>PrimeStack &nbsp; / &nbsp; Winter Hacks</span>
-      <button onClick={()=>request()} disabled={busy}><RotateCcw size={15}/> Refresh</button>
-    </nav></header>
-    <main>
-      <div className="line"><div><small>GWALIOR &nbsp; / &nbsp; SIMULATED DATA</small>
-        <h1>Winter relief</h1></div>
-        <button className="primary" onClick={()=>open('stock')}><SlidersHorizontal size={16}/> Edit stock</button>
-      </div>
-      {error && <p role="alert">{error}</p>}
-      <section>{metrics.map(([Icon,label,value,detail])=><article key={label}>
-        <div className="line">{label}<Icon size={19}/></div><strong>{value}</strong>{detail}
-      </article>)}</section>
-      <div className="layout">
-        <article className="mapbox">
-          <h2>Relief map</h2>
-          <ReliefMap rows={rows} select={open}/>
-          <div className="legend">{[3,2,1].map(i=><span key={i}><i style={{background:colors[i]}}/>{tiers[i]}</span>)}</div>
-        </article>
-        <article className="list">
-          <h2>Distribution plan <small>V{plan.version}</small></h2>
-          <div className="row labels"><span>Shelter</span><span>Plan / need</span><span>Dispatch</span></div>
-          {rows.map(({site,quantity,volunteer,delivered,previous},id)=>
-            <div className="row" key={site.name}>
-              <button className="site" onClick={()=>open(id)}><em>{id+1}</em>
-                <div>{site.name}<small style={{color:colors[site.priority]}}>{tiers[site.priority]}</small></div>
+  return (
+    <div className="shell">
+      <aside>
+        <div className="brand">
+          <Flame fill="#ff895c" color="#ff895c" />
+          WarmGrid
+        </div>
+        <nav>
+          {pages.map(([label, Icon], i) => (
+            <button
+              key={label}
+              aria-current={page === i ? 'page' : undefined}
+              onClick={() => {
+                go(i)
+                window.scrollTo(0, 0)
+              }}
+            >
+              <Icon size={18} />
+              {label}
+            </button>
+          ))}
+        </nav>
+        <div className="team">
+          PrimeStack<small>Winter Hacks 2026</small>
+        </div>
+      </aside>
+      <main>
+        <header>
+          <span>
+            <MapPin size={15} /> Gwalior <ChevronRight size={15} />{' '}
+            {pages[page][0]}
+          </span>
+          <button onClick={() => request()} disabled={busy}>
+            <RotateCcw size={14} /> Refresh
+          </button>
+        </header>
+        <div className="line title">
+          <div>
+            <small>SIMULATED DATA · V{plan.version}</small>
+            <h1>{page === 0 ? 'Winter relief' : pages[page][0]}</h1>
+          </div>
+          <div className="buttons">
+            {[0, 2].includes(page) && (
+              <button onClick={() => open('stock')}>
+                <SlidersHorizontal size={16} /> Edit stock
               </button>
-              <div><b>{quantity}</b> / {site.need}
-                {quantity!==previous && <small>Was {previous}</small>}</div>
-              {volunteer ? <div>{volunteer}{delivered?<small>Delivered</small>:
-                <button disabled={busy} onClick={()=>request({action:'deliver',id,volunteer})}>Mark delivered</button>}</div> :
-                quantity ? <select disabled={busy||!free.length} aria-label={'Assign '+site.name} value=""
-                  onChange={e=>request({action:'claim',id,volunteer:e.target.value})}>
-                  <option disabled value="">{free.length?'Assign':'All busy'}</option>
-                  {free.map(v=><option key={v}>{v}</option>)}</select> : 'Waiting'}
-            </div>)}
-        </article>
-      </div>
-      <footer>Choose a shelter to edit demand. Assigned loads stay fixed.
-        <button onClick={()=>open('reset')}>Reset demo</button></footer>
-    </main>
-    {dialog!==null && <dialog ref={modal} onCancel={()=>open(null)}>
-      <form onSubmit={submit}>
-        <div className="line"><h2>{current?.site.name || (dialog==='reset'?'Reset demo?':'Update stock')}</h2>
-          <button type="button" aria-label="Close" onClick={()=>open(null)}><X size={16}/></button></div>
-        {current?.volunteer ? <p>{current.quantity} blankets {current.delivered?'delivered by':'assigned to'} {current.volunteer}. This load is locked.</p> : <>
-          {dialog==='reset' ? <p>Restore the sample plan and remove all assignments?</p> : <>
-            <label>{current?'Blankets needed':'Total blankets, including dispatched stock'}
-              <input name="amount" type="number" min={current?0:reserved} max={current?1000:10000} required defaultValue={current?.site.need ?? stock}/></label>
-            {current && <label>Priority<select name="priority" defaultValue={current.site.priority}>
-              {[3,2,1].map(i=><option key={i} value={i}>{tiers[i]}</option>)}</select></label>}
-          </>}
-          <button disabled={busy} className="primary">{dialog==='reset'?'Reset':'Recalculate plan'}<ArrowRight size={16}/></button>
-        </>}
-      </form>
-    </dialog>}
-  </>
+            )}
+            {action && (
+              <button className="primary" onClick={() => open(action)}>
+                {action !== 'stock' && <Plus size={16} />}
+                {titles[action]}
+              </button>
+            )}
+          </div>
+        </div>
+        {error && <p role="alert">{error}</p>}
+        {[0, 2, 4].includes(page) && (
+          <section>
+            {metrics.map(([Icon, label, value, detail]) => (
+              <article key={label}>
+                <div className="line">
+                  {label}
+                  <Icon size={19} />
+                </div>
+                <strong>{value}</strong>
+                {detail}
+              </article>
+            ))}
+          </section>
+        )}
+        {page === 0 && (
+          <>
+            <div className="layout">
+              <article className="mapbox">
+                <h2>Relief map</h2>
+                <ReliefMap rows={rows} select={open} />
+                <div className="legend">
+                  {[3, 2, 1].map((i) => (
+                    <span key={i}>
+                      <i style={{ background: colors[i] }} />
+                      {tiers[i]}
+                    </span>
+                  ))}
+                </div>
+              </article>
+              {table}
+            </div>
+            <div className="layout">
+              <Comparison rows={rows} />
+              <Timeline items={history.slice(0, 5)} />
+            </div>
+          </>
+        )}
+        {page === 1 && table}
+        {page === 2 && (
+          <>
+            <article>
+              <h2>Blanket inventory</h2>
+              <p>
+                Stock includes all donations for this round, including blankets
+                already delivered.
+              </p>
+              {Object.entries({
+                'Available to allocate': stock - assigned,
+                'Planned for pickup': assigned - reserved,
+                'In transit': reserved - delivered,
+                Delivered: delivered,
+              }).map(([key, n]) => (
+                <div className="entry" key={key}>
+                  <b>{key}</b>
+                  <span>{n} blankets</span>
+                </div>
+              ))}
+            </article>
+            <Timeline
+              items={history.filter((e) =>
+                ['stock', 'donate'].includes(e.action),
+              )}
+            />
+          </>
+        )}
+        {page === 3 && (
+          <article>
+            <h2>
+              Team roster <small>{free.length} available</small>
+            </h2>
+            {volunteers.map((v) => (
+              <div key={v} className="entry">
+                <b>{v}</b>
+                <span>
+                  {active(v)
+                    ? 'In transit · ' + active(v).site.name
+                    : offDuty.includes(v)
+                      ? 'Off duty'
+                      : 'Available'}
+                </span>
+                {active(v) ? (
+                  <button onClick={() => go(4)}>View plan</button>
+                ) : (
+                  <button
+                    disabled={busy}
+                    onClick={() => request({ action: 'duty', volunteer: v })}
+                  >
+                    {offDuty.includes(v) ? 'Start shift' : 'End shift'}
+                  </button>
+                )}
+              </div>
+            ))}
+          </article>
+        )}
+        {page === 4 && (
+          <div className="layout">
+            <Comparison rows={rows} />
+            {table}
+          </div>
+        )}
+        {page === 5 && <Timeline items={history} />}
+        <footer>
+          {[0, 1, 4].includes(page)
+            ? 'Select a shelter to edit its request. Assigned loads stay fixed.'
+            : 'Demo workspace · Use fictional data only.'}
+          <button onClick={() => open('reset')}>Reset demo</button>
+        </footer>
+      </main>
+      {dialog !== null && (
+        <dialog ref={modal} onCancel={() => open(null)}>
+          <form onSubmit={submit}>
+            <div className="line">
+              <h2>{current?.site.name || titles[dialog]}</h2>
+              <button
+                type="button"
+                aria-label="Close"
+                onClick={() => open(null)}
+              >
+                <X size={16} />
+              </button>
+            </div>
+            {current?.volunteer ? (
+              <p>
+                {current.quantity} blankets{' '}
+                {current.delivered ? 'delivered by' : 'assigned to'}{' '}
+                {current.volunteer}. This load is locked.
+              </p>
+            ) : (
+              <>
+                {dialog === 'reset' ? (
+                  <p>
+                    Restore sample data? This clears all changes and activity.
+                  </p>
+                ) : (
+                  <>
+                    {['addSite', 'donate', 'addVolunteer'].includes(dialog) && (
+                      <label>
+                        {dialog === 'donate'
+                          ? 'Donor or group'
+                          : dialog === 'addSite'
+                            ? 'Shelter name'
+                            : 'Volunteer name'}
+                        <input name="name" maxLength="48" required />
+                      </label>
+                    )}
+                    {dialog === 'addSite' && (
+                      <div className="line">
+                        <label>
+                          Latitude
+                          <input
+                            name="lat"
+                            type="number"
+                            min="-85"
+                            max="85"
+                            step="any"
+                            required
+                            placeholder="26.231"
+                          />
+                        </label>
+                        <label>
+                          Longitude
+                          <input
+                            name="lng"
+                            type="number"
+                            min="-180"
+                            max="180"
+                            step="any"
+                            required
+                            placeholder="78.18"
+                          />
+                        </label>
+                      </div>
+                    )}
+                    {dialog !== 'addVolunteer' && (
+                      <label>
+                        {dialog === 'donate'
+                          ? 'Blankets donated'
+                          : dialog === 'stock'
+                            ? 'Total blankets, including dispatched stock'
+                            : 'Blankets needed'}
+                        <input
+                          name="amount"
+                          type="number"
+                          min={current ? 0 : dialog === 'stock' ? reserved : 1}
+                          max={
+                            dialog === 'stock'
+                              ? 10000
+                              : dialog === 'donate'
+                                ? 10000 - stock
+                                : 1000
+                          }
+                          required
+                          defaultValue={
+                            current?.site.need ??
+                            (dialog === 'stock' ? stock : '')
+                          }
+                        />
+                      </label>
+                    )}
+                    {(current || dialog === 'addSite') && (
+                      <label>
+                        Priority
+                        <select
+                          name="priority"
+                          defaultValue={current?.site.priority ?? 2}
+                        >
+                          {[3, 2, 1].map((i) => (
+                            <option key={i} value={i}>
+                              {tiers[i]}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+                  </>
+                )}
+                <button disabled={busy} className="primary">
+                  {dialog === 'reset'
+                    ? 'Reset'
+                    : dialog === 'addVolunteer'
+                      ? 'Save volunteer'
+                      : 'Recalculate plan'}
+                  <ArrowRight size={16} />
+                </button>
+              </>
+            )}
+          </form>
+        </dialog>
+      )}
+    </div>
+  )
 }
-createRoot(document.getElementById('root')).render(<App/>)
+createRoot(document.getElementById('root')).render(<App />)

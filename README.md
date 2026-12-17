@@ -10,7 +10,7 @@ With Docker Desktop running, open PowerShell at the repository root.
 
 ```powershell
 docker build -t warmgrid .
-docker run --rm -p 127.0.0.1:8080:8080 warmgrid
+docker run --rm -v warmgrid-data:/data -p 127.0.0.1:8080:8080 warmgrid
 ```
 
 Open http://127.0.0.1:8080. The image serves React and Spring Boot together on Amazon Corretto 21.
@@ -53,8 +53,24 @@ Visit http://127.0.0.1:5173. Vite forwards /api requests to port 8080. Run `npm 
 
 ## Demo limits
 
-One server process, in-memory data, no authentication. Restarting resets the sample. Keep this on localhost and use fictional data only. DynamoDB persistence, authentication and cloud deployment are outside this version.
+One server process, no authentication. The named Docker volume keeps the round after shutdown. Do not share a data file between running instances. Keep this on localhost and use fictional data only. DynamoDB persistence, authentication and cloud deployment are outside this version.
 
 ## Credits
 
 Built with assistance from OpenAI ChatGPT / Codex for design, implementation, testing and documentation. Dependencies are listed in pom.xml and frontend/package-lock.json. Their respective licences apply.
+
+## Coordinator workflow
+
+- **Shelters** lets you search the directory or add a request. Use a unique shelter name, latitude, longitude, demand and priority. Try West Hall at 26.23, 78.18.
+- **Inventory** records blanket donations and total stock corrections. Total stock cannot fall below the number already assigned or delivered.
+- **Volunteers** registers names and starts or ends shifts. Volunteers with active loads must finish delivery first.
+- **Distribution plan** compares the allocation before and after the most recent change in supply or demand. Dispatch does not erase this comparison.
+- **Activity** lists up to 200 recent changes in Indian Standard Time. Reset demo clears the round and replaces this history with a reset event.
+
+Docker saves the plan to /data/plan.json. Reuse the same volume name on every run. For Maven development, set the following in PowerShell before starting Spring Boot to enable local storage.
+
+```powershell
+$env:WARMGRID_FILE = "$HOME\warmgrid-demo\plan.json"
+```
+
+Without that setting, Maven runs in memory. An existing saved file must be readable. Storage uses an atomic file replacement on a local filesystem. A failed save rolls back the update.

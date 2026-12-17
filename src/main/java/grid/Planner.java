@@ -1,22 +1,80 @@
 package grid;
 
 import java.util.*;
+import java.time.Instant;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.*;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 final class Planner {
     record Site(String name, double lat, double lng, int need, int priority) {}
     record Load(int quantity, String volunteer, boolean delivered) {}
     record Row(Site site, int quantity, String volunteer, boolean delivered, int previous) {}
-    record Plan(long version, int stock, List<Row> rows, List<String> volunteers) {}
-    record Command(Long version, String action, Integer id, Integer amount, Integer priority, String volunteer) {}
+    record Event(long version, String time, String action, String detail, int change) {}
+    record Plan(long version, int stock, List<Row> rows, List<String> volunteers,
+                Set<String> offDuty, List<Event> history) {}
+    record Command(Long version, String action, Integer id, Integer amount, Integer priority,
+                   String volunteer, String name, Double lat, Double lng) {}
 
-    private final List<String> volunteers = List.of("Asha", "Dev", "Iqbal", "Meera", "Ravi");
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private final Path file;
+    private final List<Event> history = new ArrayList<>();
+    private final Set<String> offDuty = new HashSet<>();
+    private final List<String> volunteers = new ArrayList<>();
     private final Map<Integer, Load> locked = new HashMap<>();
     private List<Site> sites;
     private int stock;
     private long version;
     private int[] previous;
 
-    Planner() { reset(); }
+    Planner() { this(null); }
+
+    Planner(Path file) {
+        this.file = file;
+        if (file == null || Files.notExists(file)) {
+            reset();
+            return;
+        }
+        try {
+            restore(JSON.readValue(file.toFile(), Plan.class));
+        } catch (IOException e) {
+            throw new UncheckedIOException("Cannot load saved plan", e);
+        }
+    }
+
+    private void restore(Plan plan) {
+        version = plan.version;
+        stock = plan.stock;
+        sites = new ArrayList<>();
+        locked.clear();
+        volunteers.clear();
+        volunteers.addAll(plan.volunteers);
+        offDuty.clear();
+        offDuty.addAll(plan.offDuty);
+        history.clear();
+        history.addAll(plan.history);
+        previous = new int[plan.rows.size()];
+        for (Row row : plan.rows) {
+            int i = sites.size();
+            sites.add(row.site);
+            previous[i] = row.previous;
+            if (row.volunteer != null) locked.put(i, new Load(row.quantity, row.volunteer, row.delivered));
+        }
+    }
+
+    private void save(Plan next, Plan before) {
+        if (file == null) return;
+        try {
+            Files.createDirectories(file.toAbsolutePath().getParent());
+            Path temp = file.resolveSibling(file.getFileName() + ".tmp");
+            JSON.writeValue(temp.toFile(), next);
+            Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } catch (IOException e) {
+            restore(before);
+            throw new UncheckedIOException("Could not save plan", e);
+        }
+    }
 
     private void reset() {
         sites = new ArrayList<>(List.of(
@@ -28,6 +86,10 @@ final class Planner {
             new Site("Sikandar Camp", 26.245, 78.208, 20, 1)
         ));
         locked.clear();
+        history.clear();
+        volunteers.clear();
+        volunteers.addAll(List.of("Asha", "Dev", "Iqbal", "Meera", "Ravi"));
+        offDuty.clear();
         stock = 120;
         previous = new int[sites.size()];
     }
@@ -56,18 +118,50 @@ final class Planner {
             rows.add(new Row(sites.get(i), qty[i], load.volunteer(), load.delivered(),
                 version == 0 ? qty[i] : previous[i]));
         }
-        return new Plan(version, stock, List.copyOf(rows), volunteers);
+        return new Plan(version, stock, List.copyOf(rows), List.copyOf(volunteers), Set.copyOf(offDuty), List.copyOf(history));
     }
 
     synchronized Plan apply(Command c) {
         if (c.version == null || c.version != version) throw new IllegalStateException("Stale plan");
         require(c.action != null);
         Plan before = read();
+        String detail;
         switch (c.action) {
-            case "reset" -> reset();
+            case "reset" -> {
+                reset();
+                detail = "Restored the sample round";
+            }
+            case "addSite" -> {
+                String name = clean(c.name);
+                require(sites.size() < 100 && sites.stream().noneMatch(s -> name.equalsIgnoreCase(s.name)));
+                require(c.lat != null && c.lng != null && Math.abs(c.lat) <= 85 && Math.abs(c.lng) <= 180);
+                require(c.amount != null && c.amount > 0 && c.amount <= 1000);
+                require(c.priority != null && c.priority >= 1 && c.priority <= 3);
+                sites.add(new Site(name, c.lat, c.lng, c.amount, c.priority));
+                detail = name + " requested " + c.amount + " blankets";
+            }
+            case "addVolunteer" -> {
+                String name = clean(c.name);
+                require(volunteers.size() < 100 && volunteers.stream().noneMatch(name::equalsIgnoreCase));
+                volunteers.add(name);
+                detail = name + " joined the team";
+            }
+            case "duty" -> {
+                require(c.volunteer != null && volunteers.contains(c.volunteer));
+                require(locked.values().stream().noneMatch(l -> !l.delivered && l.volunteer.equals(c.volunteer)));
+                if (!offDuty.remove(c.volunteer)) offDuty.add(c.volunteer);
+                detail = c.volunteer + (offDuty.contains(c.volunteer) ? " went off duty" : " is available");
+            }
+            case "donate" -> {
+                require(c.amount != null && c.amount > 0 && c.amount <= 10000 - stock);
+                String donor = clean(c.name);
+                stock += c.amount;
+                detail = donor + " donated " + c.amount + " blankets";
+            }
             case "stock" -> {
                 require(c.amount != null && c.amount >= 0 && c.amount <= 10000);
                 require(c.amount >= locked.values().stream().mapToInt(Load::quantity).sum());
+                detail = "Updated stock from " + stock + " to " + c.amount;
                 stock = c.amount;
             }
             case "edit", "claim", "deliver" -> {
@@ -76,15 +170,19 @@ final class Planner {
                 Site s = row.site;
                 if (c.action.equals("deliver")) {
                     require(row.volunteer != null && !row.delivered && row.volunteer.equals(c.volunteer));
+                    detail = row.volunteer + " delivered " + row.quantity + " to " + s.name;
                     locked.put(c.id, new Load(row.quantity, row.volunteer, true));
                 } else if (locked.containsKey(c.id)) {
                     throw new IllegalStateException("Already assigned");
                 } else if (c.action.equals("edit")) {
                     require(c.amount != null && c.amount >= 0 && c.amount <= 1000);
                     require(c.priority != null && c.priority >= 1 && c.priority <= 3);
+                    detail = s.name + " requested " + c.amount + " blankets at priority " + c.priority;
                     sites.set(c.id, new Site(s.name, s.lat, s.lng, c.amount, c.priority));
                 } else {
                     require(row.quantity > 0 && c.volunteer != null && volunteers.contains(c.volunteer));
+                    require(!offDuty.contains(c.volunteer));
+                    detail = c.volunteer + " took " + row.quantity + " blankets for " + s.name;
                     if (locked.values().stream().anyMatch(l -> !l.delivered && l.volunteer.equals(c.volunteer)))
                         throw new IllegalStateException("Volunteer busy");
                     locked.put(c.id, new Load(row.quantity, c.volunteer, false));
@@ -92,9 +190,24 @@ final class Planner {
             }
             default -> throw new IllegalArgumentException();
         }
-        previous = before.rows.stream().mapToInt(Row::quantity).toArray();
+        if (c.action.equals("reset")) {
+            previous = read().rows.stream().mapToInt(Row::quantity).toArray();
+        } else if (List.of("stock","donate","edit","addSite").contains(c.action)) {
+            previous = Arrays.copyOf(before.rows.stream().mapToInt(Row::quantity).toArray(), sites.size());
+        } else if (version == 0) {
+            previous = before.rows.stream().mapToInt(Row::quantity).toArray();
+        }
         version++;
-        return read();
+        history.addFirst(new Event(version, Instant.now().toString(), c.action, detail, stock - before.stock));
+        if (history.size() > 200) history.removeLast();
+        Plan next = read();
+        save(next, before);
+        return next;
+    }
+
+    private static String clean(String name) {
+        require(name != null && !name.isBlank() && name.length() <= 48);
+        return name.strip().replaceAll("\\s+", " ");
     }
 
     private static void require(boolean valid) {

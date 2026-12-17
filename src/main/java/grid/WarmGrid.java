@@ -13,7 +13,11 @@ class WarmGrid {
         SpringApplication.run(WarmGrid.class, args);
     }
 
-    private final Planner planner = new Planner();
+    private final Planner planner;
+
+    WarmGrid(@org.springframework.beans.factory.annotation.Value("${warmgrid.file:}") String path) {
+        planner = new Planner(path.isBlank() ? null : java.nio.file.Path.of(path));
+    }
 
     @GetMapping("/api/plan")
     Planner.Plan plan() {

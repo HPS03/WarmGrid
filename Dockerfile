@@ -15,6 +15,8 @@ RUN mvn -B package
 FROM amazoncorretto:21
 WORKDIR /app
 COPY --from=build /build/target/warmgrid-*.jar app.jar
+RUN mkdir /data && chown 10001 /data
+ENV WARMGRID_FILE=/data/plan.json
 USER 10001
 EXPOSE 8080
 ENTRYPOINT ["java","-jar","app.jar","--server.address=0.0.0.0"]
