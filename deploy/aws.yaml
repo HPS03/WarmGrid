@@ -1,0 +1,83 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: WarmGrid single-instance demo with DynamoDB and Session Manager access
+Parameters:
+  Vpc:
+    Type: AWS::EC2::VPC::Id
+  PublicSubnet:
+    Type: AWS::EC2::Subnet::Id
+    Description: Subnet in the selected VPC with an internet gateway for outbound downloads
+  Revision:
+    Type: String
+    AllowedPattern: '[a-f0-9]{40}'
+    Description: Reviewed HPS03/WarmGrid commit SHA
+  Image:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+Resources:
+  Plans:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - {AttributeName: id, AttributeType: S}
+      KeySchema:
+        - {AttributeName: id, KeyType: HASH}
+  Role:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: ec2.amazonaws.com}
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - Fn::Sub: arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore
+      Policies:
+        - PolicyName: WarmGridPlan
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: ['dynamodb:GetItem', 'dynamodb:PutItem']
+                Resource: {Fn::GetAtt: [Plans, Arn]}
+  Profile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [{Ref: Role}]
+  Group:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: WarmGrid outbound only
+      VpcId: {Ref: Vpc}
+  Server:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: {Ref: Image}
+      InstanceType: t3.medium
+      IamInstanceProfile: {Ref: Profile}
+      MetadataOptions:
+        HttpTokens: required
+        HttpPutResponseHopLimit: 2
+      NetworkInterfaces:
+        - DeviceIndex: '0'
+          AssociatePublicIpAddress: true
+          SubnetId: {Ref: PublicSubnet}
+          GroupSet: [{Ref: Group}]
+      UserData:
+        Fn::Base64:
+          Fn::Sub: |
+            #!/bin/bash
+            set -eu
+            dnf install -y docker git
+            systemctl enable --now docker
+            git clone https://github.com/HPS03/WarmGrid.git /opt/warmgrid
+            cd /opt/warmgrid
+            git checkout --detach ${Revision}
+            docker build -t warmgrid .
+            docker run -d --restart unless-stopped --name warmgrid -p 127.0.0.1:8080:8080 -e AWS_REGION=${AWS::Region} -e WARMGRID_TABLE=${Plans} warmgrid
+Outputs:
+  InstanceId:
+    Value: {Ref: Server}
+  TableName:
+    Value: {Ref: Plans}

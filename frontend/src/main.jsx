@@ -25,6 +25,85 @@ import './style.css'
 const tiers = ['', 'Standard', 'High', 'Critical']
 const colors = ['', '#258473', '#b4670d', '#c23f2a']
 
+const depot = [26.225, 78.185]
+const dispatched = (row) => row.volunteer && !row.delivered
+
+function DispatchLinks({ rows }) {
+  const routes = rows.filter(dispatched)
+  if (!routes.length) return null
+  return (
+    <article className="routes">
+      <h2>
+        Active deliveries <small>Gwalior depot</small>
+      </h2>
+      <p>
+        Dashed lines show direct distances. Open directions for a road route.
+      </p>
+      {routes.map(({ site, volunteer, quantity }) => (
+        <div className="entry" key={volunteer}>
+          <b>{volunteer}</b>
+          <span>
+            {site.name} · {quantity} blankets
+          </span>
+          <span>
+            {(L.latLng(depot).distanceTo([site.lat, site.lng]) / 1000).toFixed(
+              1,
+            )}{' '}
+            km direct
+          </span>
+          <a
+            target="_blank"
+            rel="noopener noreferrer"
+            href={
+              'https://www.google.com/maps/dir/?api=1&origin=' +
+              depot.join(',') +
+              '&destination=' +
+              site.lat +
+              ',' +
+              site.lng
+            }
+          >
+            Directions ↗
+          </a>
+        </div>
+      ))}
+    </article>
+  )
+}
+
+function Strategy({ plan, busy, request }) {
+  const changed = plan.rows.filter((r) => r.previous !== r.quantity).length
+  return (
+    <article className="strategy">
+      <div>
+        <b>Split within each priority</b>
+        <p>
+          {plan.proportional
+            ? 'Larger requests get a larger share.'
+            : 'One blanket per shelter in each pass.'}{' '}
+          Assigned loads stay fixed.
+        </p>
+        <small>{changed} allocations changed in the latest replan</small>
+      </div>
+      <div className="switch" role="group" aria-label="Allocation method">
+        {['equal', 'proportional'].map((name, i) => (
+          <button
+            key={name}
+            disabled={busy}
+            aria-pressed={Boolean(i) === plan.proportional}
+            onClick={() =>
+              Boolean(i) !== plan.proportional &&
+              request({ action: 'policy', name })
+            }
+          >
+            {i ? 'By need' : 'Equal split'}
+          </button>
+        ))}
+      </div>
+    </article>
+  )
+}
+
 function ReliefMap({ rows, select }) {
   const element = useRef()
   useEffect(() => {
@@ -52,6 +131,31 @@ function ReliefMap({ rows, select }) {
       if (!disposed) status.addTo(map)
     })
     const points = rows.map(({ site }) => [site.lat, site.lng])
+    if (rows.some(dispatched)) {
+      L.marker(depot, {
+        title: 'Gwalior depot',
+        icon: L.divIcon({
+          className: '',
+          iconSize: [30, 30],
+          html: '<span class="hub">D</span>',
+        }),
+      })
+        .bindTooltip('Gwalior depot')
+        .addTo(map)
+      points.push(depot)
+      rows.forEach((row, i) => {
+        if (!dispatched(row)) return
+        const tip = document.createElement('span')
+        tip.textContent = row.volunteer + ' → ' + row.site.name
+        L.polyline([depot, points[i]], {
+          color: '#135c53',
+          weight: 4,
+          dashArray: '7 6',
+        })
+          .bindTooltip(tip)
+          .addTo(map)
+      })
+    }
     const fit = () =>
       !disposed &&
       map
@@ -172,6 +276,7 @@ function App() {
   const [plan, setPlan] = useState(null)
   const [dialog, open] = useState(null)
   const [error, warn] = useState('')
+  const [storage, setStorage] = useState('')
   const [busy, setBusy] = useState(false)
   const [page, go] = useState(0)
   const [search, filter] = useState('')
@@ -199,11 +304,14 @@ function App() {
           : {},
       )
       if (result.status === 409) {
-        setPlan(await (await fetch('/api/plan')).json())
+        const latest = await fetch('/api/plan')
+        if (!latest.ok) throw new Error('Refresh failed')
+        setPlan(await latest.json())
         warn(
           'Another update was saved. Review the refreshed plan and try again.',
         )
       } else if (result.ok) {
+        setStorage(result.headers.get('X-WarmGrid-Storage'))
         setPlan(await result.json())
         if (command?.action === 'reset') go(0)
         if (command?.action === 'addSite') filter('')
@@ -386,7 +494,9 @@ function App() {
         </header>
         <div className="line title">
           <div>
-            <small>SIMULATED DATA · V{plan.version}</small>
+            <small>
+              SIMULATED DATA · V{plan.version} · {storage}
+            </small>
             <h1>{page === 0 ? 'Winter relief' : pages[page][0]}</h1>
           </div>
           <div className="buttons">
@@ -418,6 +528,9 @@ function App() {
             ))}
           </section>
         )}
+        {[0, 4].includes(page) && (
+          <Strategy plan={plan} busy={busy} request={request} />
+        )}
         {page === 0 && (
           <>
             <div className="layout">
@@ -435,6 +548,7 @@ function App() {
               </article>
               {table}
             </div>
+            <DispatchLinks rows={rows} />
             <div className="layout">
               <Comparison rows={rows} />
               <Timeline items={history.slice(0, 5)} />
@@ -504,6 +618,7 @@ function App() {
             {table}
           </div>
         )}
+        {page === 4 && <DispatchLinks rows={rows} />}
         {page === 5 && <Timeline items={history} />}
         <footer>
           {[0, 1, 4].includes(page)

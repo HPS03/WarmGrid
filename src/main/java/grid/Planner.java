@@ -7,13 +7,13 @@ import java.io.UncheckedIOException;
 import java.nio.file.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
-final class Planner {
+final class Planner implements PlanStore {
     record Site(String name, double lat, double lng, int need, int priority) {}
     record Load(int quantity, String volunteer, boolean delivered) {}
     record Row(Site site, int quantity, String volunteer, boolean delivered, int previous) {}
     record Event(long version, String time, String action, String detail, int change) {}
     record Plan(long version, int stock, List<Row> rows, List<String> volunteers,
-                Set<String> offDuty, List<Event> history) {}
+                Set<String> offDuty, List<Event> history, boolean proportional) {}
     record Command(Long version, String action, Integer id, Integer amount, Integer priority,
                    String volunteer, String name, Double lat, Double lng) {}
 
@@ -25,6 +25,7 @@ final class Planner {
     private final Map<Integer, Load> locked = new HashMap<>();
     private List<Site> sites;
     private int stock;
+    private boolean proportional;
     private long version;
     private int[] previous;
 
@@ -43,7 +44,14 @@ final class Planner {
         }
     }
 
+    static Planner resume(Plan plan) {
+        Planner copy = new Planner();
+        copy.restore(plan);
+        return copy;
+    }
+
     private void restore(Plan plan) {
+        proportional = plan.proportional;
         version = plan.version;
         stock = plan.stock;
         sites = new ArrayList<>();
@@ -91,15 +99,45 @@ final class Planner {
         volunteers.addAll(List.of("Asha", "Dev", "Iqbal", "Meera", "Ravi"));
         offDuty.clear();
         stock = 120;
+        proportional = false;
         previous = new int[sites.size()];
     }
 
-    // Reserve claimed loads, then deal one blanket at a time within each urgency tier.
-    synchronized Plan read() {
+    // Hamilton apportionment within a tier. Break equal remainders by registration order.
+    private int splitByNeed(int tier, int left, int[] qty) {
+        List<Integer> eligible = new ArrayList<>();
+        int demand = 0;
+        for (int i = 0; i < sites.size(); i++) {
+            Site site = sites.get(i);
+            if (site.priority != tier || site.need == 0 || locked.containsKey(i)) continue;
+            eligible.add(i);
+            demand += site.need;
+        }
+        if (demand == 0) return left;
+        int budget = Math.min(left, demand);
+        int remaining = budget;
+        int[] remainder = new int[qty.length];
+        for (int i : eligible) {
+            int numerator = budget * sites.get(i).need;
+            qty[i] = numerator / demand;
+            remainder[i] = numerator % demand;
+            remaining -= qty[i];
+        }
+        eligible.sort(Comparator.comparingInt((Integer i) -> remainder[i]).reversed());
+        for (int i = 0; i < remaining; i++) qty[eligible.get(i)]++;
+        return left - budget;
+    }
+
+    // Both policies reserve dispatched loads before processing urgency tiers.
+    public synchronized Plan read() {
         int[] qty = new int[sites.size()];
         locked.forEach((i, load) -> qty[i] = load.quantity());
         int left = stock - Arrays.stream(qty).sum();
         for (int tier = 3; tier >= 1 && left > 0; tier--) {
+            if (proportional) {
+                left = splitByNeed(tier, left, qty);
+                continue;
+            }
             boolean changed;
             do {
                 changed = false;
@@ -118,10 +156,10 @@ final class Planner {
             rows.add(new Row(sites.get(i), qty[i], load.volunteer(), load.delivered(),
                 version == 0 ? qty[i] : previous[i]));
         }
-        return new Plan(version, stock, List.copyOf(rows), List.copyOf(volunteers), Set.copyOf(offDuty), List.copyOf(history));
+        return new Plan(version, stock, List.copyOf(rows), List.copyOf(volunteers), Set.copyOf(offDuty), List.copyOf(history), proportional);
     }
 
-    synchronized Plan apply(Command c) {
+    public synchronized Plan apply(Command c) {
         if (c.version == null || c.version != version) throw new IllegalStateException("Stale plan");
         require(c.action != null);
         Plan before = read();
@@ -130,6 +168,11 @@ final class Planner {
             case "reset" -> {
                 reset();
                 detail = "Restored the sample round";
+            }
+            case "policy" -> {
+                require("equal".equals(c.name) || "proportional".equals(c.name));
+                proportional = "proportional".equals(c.name);
+                detail = proportional ? "Split each priority tier by requested quantity" : "Split each priority tier equally";
             }
             case "addSite" -> {
                 String name = clean(c.name);
@@ -192,7 +235,7 @@ final class Planner {
         }
         if (c.action.equals("reset")) {
             previous = read().rows.stream().mapToInt(Row::quantity).toArray();
-        } else if (List.of("stock","donate","edit","addSite").contains(c.action)) {
+        } else if (List.of("stock","donate","edit","addSite","policy").contains(c.action)) {
             previous = Arrays.copyOf(before.rows.stream().mapToInt(Row::quantity).toArray(), sites.size());
         } else if (version == 0) {
             previous = before.rows.stream().mapToInt(Row::quantity).toArray();

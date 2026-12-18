@@ -1,5 +1,7 @@
 package grid;
 
+import java.nio.file.Path;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.web.bind.annotation.*;
@@ -13,10 +15,28 @@ class WarmGrid {
         SpringApplication.run(WarmGrid.class, args);
     }
 
-    private final Planner planner;
+    private final PlanStore planner;
+    private final String storage;
 
-    WarmGrid(@org.springframework.beans.factory.annotation.Value("${warmgrid.file:}") String path) {
-        planner = new Planner(path.isBlank() ? null : java.nio.file.Path.of(path));
+    WarmGrid(@Value("${warmgrid.file:}") String path,
+             @Value("${warmgrid.table:}") String table,
+             @Value("${warmgrid.endpoint:}") String endpoint) {
+        if (!table.isBlank()) {
+            planner = new DynamoStore(table, endpoint);
+            storage = endpoint.isBlank() ? "Amazon DynamoDB" : "DynamoDB Local";
+        } else {
+            planner = new Planner(path.isBlank() ? null : Path.of(path));
+            storage = path.isBlank() ? "Memory" : "Local file";
+        }
+    }
+
+    @jakarta.annotation.PreDestroy
+    void close() { planner.close(); }
+
+    @ModelAttribute
+    void storageHeader(jakarta.servlet.http.HttpServletResponse response) {
+        response.setHeader("X-WarmGrid-Storage", storage);
+        response.setHeader("Cache-Control", "no-store");
     }
 
     @GetMapping("/api/plan")
