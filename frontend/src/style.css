@@ -549,3 +549,74 @@ h2 {
     padding: 12px;
   }
 }
+.viewToggle {
+  padding: 5px 9px;
+  font-size: 12px;
+}
+.coverage {
+  background: #e6efed;
+  height: 5px;
+  width: 75%;
+  max-width: 100px;
+  margin-top: 5px;
+  border-radius: 4px;
+}
+.coverage div {
+  background: #248775;
+  height: 100%;
+  border-radius: 4px;
+}
+.verify {
+  border-top: 4px solid #146957;
+}
+.facts {
+  display: grid;
+  grid-template-columns: 2fr 1fr 1fr 1fr;
+  gap: 20px;
+  padding: 20px 22px;
+  background: #ecf6f2;
+}
+.facts small {
+  margin-bottom: 6px;
+}
+@media (max-width: 850px) {
+  .facts {
+    grid-template-columns: 1fr 1fr;
+  }
+  .verify h2 {
+    font-size: 16px;
+  }
+  .verify button {
+    font-size: 12px;
+  }
+}
+@media (min-width: 1151px) {
+  header {
+    height: 50px;
+  }
+  .title {
+    margin: 15px 0;
+  }
+  section article {
+    padding: 14px 18px;
+  }
+  section strong {
+    margin: 6px 0 2px;
+    font-size: 30px;
+  }
+  .strategy {
+    padding: 11px 18px;
+  }
+  .row:not(.labels) {
+    min-height: 58px;
+  }
+  article h2 {
+    padding: 14px 18px;
+  }
+  .map {
+    min-height: 275px;
+  }
+  .legend {
+    height: 40px;
+  }
+}

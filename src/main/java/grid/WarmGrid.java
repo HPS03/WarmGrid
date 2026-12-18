@@ -44,6 +44,18 @@ class WarmGrid {
         return planner.read();
     }
 
+    record Check(String storage, String runtime, long version, int stock, int delivered) {}
+
+    @GetMapping("/api/check")
+    Check check() {
+        var snapshot = planner.read();
+        int delivered = snapshot.rows().stream().filter(Planner.Row::delivered)
+            .mapToInt(Planner.Row::quantity).sum();
+        String runtime = System.getProperty("java.vm.vendor") + " · " +
+            System.getProperty("java.vendor.version", System.getProperty("java.version"));
+        return new Check(storage, runtime, snapshot.version(), snapshot.stock(), delivered);
+    }
+
     @PostMapping("/api/plan")
     Planner.Plan change(@RequestBody Planner.Command command) {
         try {

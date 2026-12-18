@@ -104,7 +104,7 @@ function Strategy({ plan, busy, request }) {
   )
 }
 
-function ReliefMap({ rows, select }) {
+function ReliefMap({ rows, select, schematic }) {
   const element = useRef()
   useEffect(() => {
     const map = L.map(element.current, {
@@ -113,13 +113,12 @@ function ReliefMap({ rows, select }) {
       trackResize: false,
       zoomSnap: 0.25,
     })
-    const tiles = L.tileLayer(
-      'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-      {
+    const tiles =
+      !schematic &&
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
         attribution:
           '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
-      },
-    ).addTo(map)
+      }).addTo(map)
     const status = L.control({ position: 'topright' })
     status.onAdd = () => {
       const label = L.DomUtil.create('div', 'fallback')
@@ -127,9 +126,10 @@ function ReliefMap({ rows, select }) {
       return label
     }
     let disposed = false
-    tiles.once('tileerror', () => {
-      if (!disposed) status.addTo(map)
-    })
+    if (tiles)
+      tiles.once('tileerror', () => {
+        if (!disposed) status.addTo(map)
+      })
     const points = rows.map(({ site }) => [site.lat, site.lng])
     if (rows.some(dispatched)) {
       L.marker(depot, {
@@ -187,7 +187,7 @@ function ReliefMap({ rows, select }) {
       observer.disconnect()
       map.remove()
     }
-  }, [rows])
+  }, [rows, schematic])
   return <div ref={element} className="map" aria-label="Shelters in Gwalior" />
 }
 
@@ -214,6 +214,66 @@ const day = new Intl.DateTimeFormat('en-IN', {
   timeZone: 'Asia/Kolkata',
 })
 
+function Verification({ version }) {
+  const [result, setResult] = useState(null)
+  const [pending, setPending] = useState(false)
+  async function verify() {
+    setPending(true)
+    try {
+      const response = await fetch('/api/check', { cache: 'no-store' })
+      if (!response.ok) throw new Error()
+      setResult(await response.json())
+    } catch {
+      setResult({ error: true })
+    } finally {
+      setPending(false)
+    }
+  }
+  return (
+    <article className="verify">
+      <h2>
+        Storage check
+        <button className="primary" onClick={verify} disabled={pending}>
+          {pending ? 'Reading…' : 'Check storage'}
+        </button>
+      </h2>
+      <div aria-live="polite">
+        {!result ? (
+          <p>
+            Read the latest plan from the server and compare its version with
+            this dashboard.
+          </p>
+        ) : result.error ? (
+          <p role="alert">Storage could not be read. Try again.</p>
+        ) : (
+          <>
+            <p>
+              {result.version !== version
+                ? 'A newer plan is available. Refresh the dashboard.'
+                : result.version === 0
+                  ? 'Demo seed loaded. Make a change to store the first revision.'
+                  : 'Version ' + version + ' matches the dashboard.'}
+            </p>
+            <div className="facts">
+              {Object.entries({
+                'Java runtime': result.runtime,
+                Storage: result.storage,
+                'Total stock': result.stock + ' blankets',
+                Delivered: result.delivered + ' blankets',
+              }).map(([label, value]) => (
+                <div key={label}>
+                  <small>{label}</small>
+                  <b>{value}</b>
+                </div>
+              ))}
+            </div>
+          </>
+        )}
+      </div>
+    </article>
+  )
+}
+
 function Timeline({ items }) {
   return (
     <article>
@@ -239,7 +299,7 @@ function Comparison({ rows }) {
   return (
     <article>
       <h2>Allocation changes</h2>
-      <p>Before and after the latest stock or shelter update · blankets</p>
+      <p>Blankets before and after the latest replan</p>
       {rows.map(({ site, previous, quantity }) => (
         <div className="change" key={site.name}>
           <b>{site.name}</b>
@@ -276,6 +336,7 @@ function App() {
   const [plan, setPlan] = useState(null)
   const [dialog, open] = useState(null)
   const [error, warn] = useState('')
+  const [schematic, setSchematic] = useState(false)
   const [storage, setStorage] = useState('')
   const [busy, setBusy] = useState(false)
   const [page, go] = useState(0)
@@ -416,6 +477,13 @@ function App() {
           </button>
           <div>
             <b>{quantity}</b> / {site.need}
+            <div className="coverage" aria-hidden="true">
+              <div
+                style={{
+                  width: (site.need ? (100 * quantity) / site.need : 0) + '%',
+                }}
+              />
+            </div>
             {quantity !== previous && <small>Was {previous}</small>}
           </div>
           {volunteer ? (
@@ -535,8 +603,17 @@ function App() {
           <>
             <div className="layout">
               <article className="mapbox">
-                <h2>Relief map</h2>
-                <ReliefMap rows={rows} select={open} />
+                <h2>
+                  Relief map
+                  <button
+                    className="viewToggle"
+                    aria-pressed={schematic}
+                    onClick={() => setSchematic(!schematic)}
+                  >
+                    {schematic ? 'Show streets' : 'Grid view'}
+                  </button>
+                </h2>
+                <ReliefMap rows={rows} select={open} schematic={schematic} />
                 <div className="legend">
                   {[3, 2, 1].map((i) => (
                     <span key={i}>
@@ -619,7 +696,12 @@ function App() {
           </div>
         )}
         {page === 4 && <DispatchLinks rows={rows} />}
-        {page === 5 && <Timeline items={history} />}
+        {page === 5 && (
+          <>
+            <Verification key={plan.version} version={plan.version} />
+            <Timeline items={history} />
+          </>
+        )}
         <footer>
           {[0, 1, 4].includes(page)
             ? 'Select a shelter to edit its request. Assigned loads stay fixed.'

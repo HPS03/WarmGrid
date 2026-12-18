@@ -4,7 +4,7 @@
 
 A coordinator has 120 blankets for six shelters requesting 180. WarmGrid shows which requests can be met, lets volunteers take deliveries and recalculates the remaining plan when conditions change. All names, locations and needs are simulated for a Gwalior demo.
 
-## Phase 3 demo with DynamoDB Local
+## Demo with DynamoDB Local
 
 Stop the old container first. Run these commands in the repository folder using Docker Desktop.
 
@@ -82,7 +82,7 @@ Built with assistance from OpenAI ChatGPT / Codex for design, implementation, te
 - **Inventory** records blanket donations and total stock corrections. Total stock cannot fall below the number already assigned or delivered.
 - **Volunteers** registers names and starts or ends shifts. Volunteers with active loads must finish delivery first.
 - **Distribution plan** compares the allocation before and after the most recent change in supply or demand. Dispatch does not erase this comparison.
-- **Activity** lists up to 200 recent changes in Indian Standard Time. Reset demo clears the round and replaces this history with a reset event.
+- **Activity** includes Check storage, which reads the plan again and displays the active Java runtime, storage type, revision status and blanket totals. It lists up to 200 recent changes in Indian Standard Time. Reset demo clears the round and replaces this history with a reset event.
 
 Standalone Docker saves the plan to /data/plan.json. Reuse the same volume name on every run. For Maven development, set the following in PowerShell before starting Spring Boot to enable local storage.
 
